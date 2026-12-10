@@ -1,29 +1,3 @@
-#!/usr/bin/env python3
-"""
-mock_server.py - Local mock publishing API for exercising a resilient automation client.
-
-Endpoints
----------
-POST /login
-    Body:    {"username": "demo_user", "password": "demo_password"}
-    200 OK   Issues a session: "Set-Cookie: session_id=<token>" (the token is also in the JSON body).
-    401      Invalid credentials.
-    400      Malformed JSON.
-
-POST /publish
-    Cookie:  session_id=<token>
-    Body:    {"title": "...", "body": "..."}
-    401      Missing, invalid or expired session.
-    429      More than 2 requests inside a 6-second sliding window (includes a Retry-After header).
-    400      Malformed payload.
-    200 OK   {"status": "published", "post_id": "post_0001", ...}
-
-Only the Python standard library is used, so there is nothing to install for this file.
-
-Usage
------
-    python mock_server.py [--host 127.0.0.1] [--port 8765] [--session-ttl 900] [--no-retry-after]
-"""
 
 from __future__ import annotations
 
@@ -45,11 +19,11 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_SESSION_TTL_SECONDS = 900.0
 
-MOCK_USERS = {"demo_user": "demo_password"}  # demo credentials only
+MOCK_USERS = {"demo_user": "demo_password"}  
 SESSION_COOKIE_NAME = "session_id"
 
-RATE_LIMIT_MAX_REQUESTS = 2        # at most this many requests ...
-RATE_LIMIT_WINDOW_SECONDS = 6.0    # ... inside any sliding window of this length
+RATE_LIMIT_MAX_REQUESTS = 2       
+RATE_LIMIT_WINDOW_SECONDS = 6.0    
 
 
 def server_log(tag: str, message: str) -> None:
@@ -62,8 +36,8 @@ def server_log(tag: str, message: str) -> None:
 @dataclass(frozen=True)
 class RateDecision:
     allowed: bool
-    used: int          # requests currently counted in the window (including this one when allowed)
-    retry_after: int   # whole seconds until a slot frees up (0 when allowed)
+    used: int          
+    retry_after: int   
 
 
 class ServerState:
@@ -73,8 +47,8 @@ class ServerState:
         self.session_ttl = session_ttl
         self.send_retry_after = send_retry_after
         self._lock = threading.Lock()
-        self._sessions: Dict[str, Tuple[str, float]] = {}   # token -> (username, expires_at)
-        self._windows: Dict[str, Deque[float]] = {}         # username -> timestamps of accepted calls
+        self._sessions: Dict[str, Tuple[str, float]] = {}   
+        self._windows: Dict[str, Deque[float]] = {}        
         self._published = 0
 
     def create_session(self, username: str) -> str:
@@ -122,16 +96,16 @@ class ServerState:
 
 class MockAPIHandler(BaseHTTPRequestHandler):
     server_version = "MockPublishAPI/1.0"
-    protocol_version = "HTTP/1.1"  # keep-alive: every response must carry a correct Content-Length
+    protocol_version = "HTTP/1.1"  
 
     @property
     def state(self) -> ServerState:
-        return self.server.state  # type: ignore[attr-defined]
+        return self.server.state  
 
-    def log_message(self, format: str, *args) -> None:  # noqa: A002 - signature fixed by the stdlib
+    def log_message(self, format: str, *args) -> None:  
         """Silence the default access log; each route emits its own tagged line instead."""
 
-    # ------------------------------------------------------------------ helpers
+    
     def _read_body(self) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -170,12 +144,12 @@ class MockAPIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    # ------------------------------------------------------------------ routing
+   
     def do_GET(self) -> None:
         self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": "method_not_allowed"}, {"Allow": "POST"})
 
     def do_POST(self) -> None:
-        raw = self._read_body()  # always drain the body first so keep-alive connections stay in sync
+        raw = self._read_body()  
         route = self.path.split("?", 1)[0]
         if route == "/login":
             self._handle_login(raw)
@@ -184,7 +158,7 @@ class MockAPIHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 
-    # ------------------------------------------------------------------ POST /login
+   
     def _handle_login(self, raw: bytes) -> None:
         data = self._parse_json_object(raw)
         if data is None:
@@ -210,7 +184,7 @@ class MockAPIHandler(BaseHTTPRequestHandler):
             {"Set-Cookie": cookie},
         )
 
-    # ------------------------------------------------------------------ POST /publish
+    
     def _handle_publish(self, raw: bytes) -> None:
         # 1) Authentication
         username = self.state.user_for_token(self._session_token())
@@ -222,7 +196,7 @@ class MockAPIHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # 2) Rate limiting (every request that reaches the endpoint counts)
+        
         decision = self.state.check_rate_limit(username)
         if not decision.allowed:
             body: dict = {"error": "rate_limited", "message": "Too many requests. Slow down."}
@@ -235,7 +209,7 @@ class MockAPIHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS, body, headers)
             return
 
-        # 3) Payload validation
+      
         data = self._parse_json_object(raw) or {}
         title, body_text = data.get("title"), data.get("body")
         if not (isinstance(title, str) and title.strip() and isinstance(body_text, str) and body_text.strip()):
@@ -246,7 +220,7 @@ class MockAPIHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # 4) Success
+       
         post_id = self.state.next_post_id()
         server_log(
             "PUBLISH",
