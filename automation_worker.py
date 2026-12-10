@@ -1,21 +1,3 @@
-#!/usr/bin/env python3
-"""
-automation_worker.py - Resilient publishing client built on `requests`.
-
-What it demonstrates
---------------------
-1. Persistent session   Cookies are written to session_state.json and reused by the next run.
-                        A fresh login happens only when nothing valid is stored or the server answers 401.
-2. Queue-based batch    Tasks live in a collections.deque. A task that cannot be completed is put back at
-                        the FRONT of the queue, so ordering is preserved and nothing is ever dropped silently.
-3. Human-like pacing    Randomized delays (random.uniform) plus jitter between tasks.
-4. Rate-limit handling  HTTP 429 -> honour Retry-After (seconds or HTTP-date). When the header is missing or
-                        unusable, fall back to exponential backoff with jitter. The cooldown is logged live.
-
-Usage
------
-    python automation_worker.py [--tasks 10] [--base-url http://127.0.0.1:8765] [--fresh-login]
-"""
 
 from __future__ import annotations
 
@@ -58,9 +40,7 @@ SAMPLE_TOPICS = [
 ]
 
 
-# ----------------------------------------------------------------------------------------
-# Configuration, logging and small pure helpers
-# ----------------------------------------------------------------------------------------
+
 @dataclass(frozen=True)
 class WorkerConfig:
     base_url: str = DEFAULT_BASE_URL
@@ -68,13 +48,13 @@ class WorkerConfig:
     password: str = "demo_password"
     state_file: Path = Path("session_state.json")
     task_count: int = 10
-    min_delay: float = 1.0               # human-like pause between tasks, drawn uniformly ...
-    max_delay: float = 2.5               # ... from [min_delay, max_delay] ...
-    delay_jitter: float = 0.4            # ... and then perturbed by +/- this many seconds
-    max_attempts: int = 8                # per task, counted across all failure types
-    backoff_base: float = 1.0            # first exponential-backoff step (seconds)
-    backoff_cap: float = 60.0            # upper bound for any single cooldown (seconds)
-    retry_after_jitter: Tuple[float, float] = (0.25, 1.0)  # safety margin added to Retry-After
+    min_delay: float = 1.0               
+    max_delay: float = 2.5               
+    delay_jitter: float = 0.4            
+    max_attempts: int = 8               
+    backoff_base: float = 1.0           
+    backoff_cap: float = 60.0            
+    retry_after_jitter: Tuple[float, float] = (0.25, 1.0)  
     request_timeout: float = 10.0
 
 
@@ -148,9 +128,7 @@ def server_reachable(base_url: str, timeout: float = 3.0) -> bool:
         return False
 
 
-# ----------------------------------------------------------------------------------------
-# Persistent session management
-# ----------------------------------------------------------------------------------------
+
 class AuthenticationError(RuntimeError):
     """A valid session could not be established. The batch stops; unfinished tasks stay queued."""
 
@@ -166,7 +144,7 @@ class SessionManager:
     def _url(self, path: str) -> str:
         return self.config.base_url + path
 
-    # -- persistence -----------------------------------------------------------------------
+   
     def load_saved_session(self) -> bool:
         """Restore cookies from the state file. Returns True when at least one live cookie was restored."""
         path = self.config.state_file
@@ -237,10 +215,10 @@ class SessionManager:
         temp_path = path.with_name(path.name + ".tmp")
         temp_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
         try:
-            os.chmod(temp_path, 0o600)  # the file holds a live session secret
+            os.chmod(temp_path, 0o600) 
         except OSError:
-            pass  # best effort (e.g. on Windows)
-        os.replace(temp_path, path)  # a crash can never leave a half-written state file behind
+            pass 
+        os.replace(temp_path, path)  
 
     def discard_saved_session(self) -> None:
         self.http.cookies.clear()
@@ -251,7 +229,7 @@ class SessionManager:
         except OSError as exc:
             log("SESSION", f"Could not delete the stale state file: {exc}")
 
-    # -- authentication --------------------------------------------------------------------
+   
     def login(self) -> None:
         log("SESSION", f"Logging in as '{self.config.username}' at {self._url(LOGIN_PATH)}")
         self.http.cookies.clear()
@@ -275,10 +253,10 @@ class SessionManager:
         if force_login:
             log("SESSION", "Fresh login requested - ignoring any saved session")
         elif self.load_saved_session():
-            return  # validity is confirmed lazily: the first protected call reveals a stale session via 401
+            return 
         self.login()
 
-    # -- authenticated requests ------------------------------------------------------------
+   
     def _post(self, path: str, payload: dict) -> requests.Response:
         return self.http.post(self._url(path), json=payload, timeout=self.config.request_timeout)
 
@@ -298,9 +276,7 @@ class SessionManager:
         return response
 
 
-# ----------------------------------------------------------------------------------------
-# Queue-based task execution
-# ----------------------------------------------------------------------------------------
+
 @dataclass
 class PublishTask:
     task_id: int
@@ -369,7 +345,7 @@ class AutomationWorker:
             try:
                 result = self._attempt(task)
             except BaseException:
-                self.queue.appendleft(task)  # an in-flight task is never lost (auth failure, Ctrl+C, bug)
+                self.queue.appendleft(task) 
                 raise
 
             if result.kind is Kind.PUBLISHED:
@@ -380,12 +356,12 @@ class AutomationWorker:
                     f"({len(self.published)}/{self.total_tasks} done)",
                 )
             elif result.kind in (Kind.RATE_LIMITED, Kind.TRANSIENT_ERROR):
-                self.queue.appendleft(task)  # back to the FRONT: same order, no data loss
+                self.queue.appendleft(task)  
                 tag = "RATE-LIMIT" if result.kind is Kind.RATE_LIMITED else "QUEUE"
                 log(tag, result.detail)
                 log(tag, f"Task {task.task_id} re-queued at the FRONT of the queue ({len(self.queue)} task(s) waiting)")
                 self._cooldown(result.wait_seconds, tag)
-                continue  # retry immediately after the cooldown; no extra human pause needed
+                continue  
             else:
                 task.last_error = result.detail
                 self.failed.append(task)
@@ -397,7 +373,7 @@ class AutomationWorker:
         self._summary(time.monotonic() - started)
         return not self.failed
 
-    # -- one attempt -------------------------------------------------------------------------
+   
     def _attempt(self, task: PublishTask) -> Result:
         try:
             response = self.session.post_json(PUBLISH_PATH, task.payload)
@@ -456,7 +432,7 @@ class AutomationWorker:
             wait_seconds=wait,
         )
 
-    # -- pacing and reporting ------------------------------------------------------------------
+    
     def _cooldown(self, seconds: float, tag: str) -> None:
         self.cooldown_seconds += seconds
         countdown(seconds, tag, "Cooldown")
@@ -479,9 +455,7 @@ class AutomationWorker:
             log("ERROR", f"  - task {task.task_id} '{task.title}': {task.last_error}")
 
 
-# ----------------------------------------------------------------------------------------
-# Entry point
-# ----------------------------------------------------------------------------------------
+
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Resilient publishing worker: persistent session, task queue, rate-limit aware."
